@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>혈압 기록</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+    :root {
+      --primary-color: #007bff;
+      --primary-hover: #0056b3;
+      --danger-color: #dc3545;
+      --danger-hover: #c82333;
+      --light-gray: #f8f9fa;
+      --gray: #6c757d;
+      --dark-gray: #343a40;
+      --border-color: #dee2e6;
+      --shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.15);
+    }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: var(--light-gray);
+      color: var(--dark-gray);
+      margin: 0;
+      padding: 2em;
+      display: flex;
+      justify-content: center;
+    }
+
+    .container {
+        width: 100%;
+        max-width: 1200px;
+    }
+
+    h1, h2 {
+      color: var(--dark-gray);
+      border-bottom: 2px solid var(--primary-color);
+      padding-bottom: 0.5em;
+      margin-bottom: 1em;
+    }
+
+    .card {
+        background-color: white;
+        padding: 2em;
+        border-radius: 0.5em;
+        box-shadow: var(--shadow);
+        margin-bottom: 2em;
+    }
+
+    form {
+      display: flex;
+      gap: 1em;
+      align-items: center;
+    }
+
+    input[type="number"] {
+      padding: 0.75em;
+      border: 1px solid var(--border-color);
+      border-radius: 0.25em;
+      font-size: 1em;
+      flex-grow: 1;
+    }
+
+    button {
+      padding: 0.75em 1.5em;
+      border: none;
+      border-radius: 0.25em;
+      color: white;
+      cursor: pointer;
+      transition: background-color 0.2s;
+      font-size: 1em;
+    }
+
+    button[type="submit"], .save-btn {
+        background-color: var(--primary-color);
+    }
+    button[type="submit"]:hover, .save-btn:hover {
+        background-color: var(--primary-hover);
+    }
+
+    .delete-btn {
+        background-color: var(--danger-color);
+    }
+    .delete-btn:hover {
+        background-color: var(--danger-hover);
+    }
+
+    .edit-btn, .cancel-btn {
+        background-color: var(--gray);
+    }
+    .edit-btn:hover, .cancel-btn:hover {
+        background-color: var(--dark-gray);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 1em;
+    }
+
+    th, td {
+      border-bottom: 1px solid var(--border-color);
+      padding: 1em;
+      text-align: left;
+    }
+
+    th {
+      background-color: var(--light-gray);
+      font-weight: 600;
+    }
+
+    tr:hover {
+        background-color: #f1f1f1;
+    }
+
+    .classification-normal { color: green; font-weight: 500; }
+    .classification-elevated { color: orange; font-weight: 500; }
+    .classification-prehypertension { color: #cccc00; font-weight: 500; }
+    .classification-hypertension1 { color: red; font-weight: 500; }
+    .classification-hypertension2 { color: darkred; font-weight: 500; }
+
+    #chart-container {
+      width: 100%;
+      margin-bottom: 2em;
+      background-color: white;
+      padding: 2em;
+      border-radius: 0.5em;
+      box-shadow: var(--shadow);
+    }
+  </style>
+</head>
+<body>
+ <div class="container">
+  <h1>혈압 기록</h1>
+
+  <div id="chart-container">
+    <canvas id="bpChart"></canvas>
+  </div>
+
+  <div class="card">
+    <h2>새 기록 추가</h2>
+    <form id="record-form">
+      <input type="number" id="systolic" placeholder="수축기 (높은) 혈압" required>
+      <input type="number" id="diastolic" placeholder="이완기 (낮은) 혈압" required>
+      <input type="number" id="pulse" placeholder="맥박" required>
+      <button type="submit">기록 추가</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>기록 목록</h2>
+    <table id="records-table">
+      <thead>
+        <tr>
+          <th>날짜</th>
+          <th>수축기 혈압</th>
+          <th>이완기 혈압</th>
+          <th>맥박</th>
+          <th>분류</th>
+          <th>동작</th>
+        </tr>
+      </thead>
+      <tbody>
+        <!-- 기록이 여기에 표시됩니다 -->
+      </tbody>
+    </table>
+  </div>
+</div>
+  <script>
+    const form = document.getElementById('record-form');
+    const tableBody = document.querySelector('#records-table tbody');
+    const ctx = document.getElementById('bpChart').getContext('2d');
+    let bpChart;
+
+    let recordsCache = [];
+
+    // 혈압 분류 함수
+    function getBloodPressureClassification(systolic, diastolic) {
+      if (systolic < 120 && diastolic < 80) {
+        return { text: '정상', className: 'classification-normal' };
+      } else if (systolic >= 120 && systolic <= 129 && diastolic < 80) {
+        return { text: '주의 혈압', className: 'classification-elevated' };
+      } else if ((systolic >= 130 && systolic <= 139) || (diastolic >= 80 && diastolic <= 89)) {
+        return { text: '고혈압 전단계', className: 'classification-prehypertension' };
+      } else if ((systolic >= 140 && systolic <= 159) || (diastolic >= 90 && diastolic <= 99)) {
+        return { text: '1기 고혈압', className: 'classification-hypertension1' };
+      } else if (systolic >= 160 || diastolic >= 100) {
+        return { text: '2기 고혈압', className: 'classification-hypertension2' };
+      } else {
+        return { text: '분류 불가', className: '' };
+      }
+    }
+
+    // 기록 가져오기
+    async function fetchRecords() {
+      try {
+        const response = await fetch('/api/records');
+        if (!response.ok) {
+          throw new Error('기록을 가져오는 데 실패했습니다.');
+        }
+        recordsCache = await response.json();
+        displayRecords(recordsCache);
+        renderChart(recordsCache);
+      } catch (error) {
+        console.error(error);
+        alert(error.message);
+      }
+    }
+
+    // 차트 렌더링
+    function renderChart(records) {
+      const labels = records.map(r => new Date(r.createdAt).toLocaleString()).reverse();
+      const systolicData = records.map(r => r.systolic).reverse();
+      const diastolicData = records.map(r => r.diastolic).reverse();
+      const pulseData = records.map(r => r.pulse).reverse();
+
+      if (bpChart) {
+        bpChart.destroy();
+      }
+
+      bpChart = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: labels,
+          datasets: [
+            {
+              label: '수축기 혈압',
+              data: systolicData,
+              borderColor: 'red',
+              tension: 0.1
+            },
+            {
+              label: '이완기 혈압',
+              data: diastolicData,
+              borderColor: 'blue',
+              tension: 0.1
+            },
+            {
+              label: '맥박',
+              data: pulseData,
+              borderColor: 'green',
+              tension: 0.1
+            }
+          ]
+        }
+      });
+    }
+
+    // 기록 표시
+    function displayRecords(records) {
+      tableBody.innerHTML = '';
+      records.forEach(record => {
+        const row = document.createElement('tr');
+        row.dataset.id = record.id;
+        renderRow(row, record);
+        tableBody.appendChild(row);
+      });
+    }
+
+    function renderRow(row, record) {
+        const createdAt = new Date(record.createdAt).toLocaleString();
+        const classification = getBloodPressureClassification(record.systolic, record.diastolic);
+        row.innerHTML = `
+          <td>${createdAt}</td>
+          <td>${record.systolic}</td>
+          <td>${record.diastolic}</td>
+          <td>${record.pulse}</td>
+          <td class="${classification.className}">${classification.text}</td>
+          <td>
+            <button class="edit-btn">수정</button>
+            <button class="delete-btn">삭제</button>
+          </td>
+        `;
+    }
+
+    // 새 기록 추가
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const systolic = document.getElementById('systolic').value;
+      const diastolic = document.getElementById('diastolic').value;
+      const pulse = document.getElementById('pulse').value;
+
+      try {
+        const response = await fetch('/api/records', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ systolic, diastolic, pulse }),
+        });
+
+        if (!response.ok) {
+          throw new Error('기록을 추가하는 데 실패했습니다.');
+        }
+
+        form.reset();
+        fetchRecords();
+      } catch (error) {
+        console.error(error);
+        alert(error.message);
+      }
+    });
+
+    // 기록 수정 및 삭제
+    tableBody.addEventListener('click', async (event) => {
+      const target = event.target;
+      const row = target.closest('tr');
+      const id = row.dataset.id;
+
+      if (target.classList.contains('delete-btn')) {
+        if (confirm('정말로 이 기록을 삭제하시겠습니까?')) {
+          try {
+            const response = await fetch(`/api/records/${id}`, {
+              method: 'DELETE',
+            });
+
+            if (!response.ok) {
+              throw new Error('기록을 삭제하는 데 실패했습니다.');
+            }
+
+            fetchRecords();
+          } catch (error) {
+            console.error(error);
+            alert(error.message);
+          }
+        }
+      } else if (target.classList.contains('edit-btn')) {
+        const record = recordsCache.find(r => r.id == id);
+        row.innerHTML = `
+            <td>${new Date(record.createdAt).toLocaleString()}</td>
+            <td><input type="number" value="${record.systolic}" class="edit-systolic"></td>
+            <td><input type="number" value="${record.diastolic}" class="edit-diastolic"></td>
+            <td><input type="number" value="${record.pulse}" class="edit-pulse"></td>
+            <td></td>
+            <td>
+                <button class="save-btn">저장</button>
+                <button class="cancel-btn">취소</button>
+            </td>
+        `;
+      } else if (target.classList.contains('save-btn')) {
+        const systolic = row.querySelector('.edit-systolic').value;
+        const diastolic = row.querySelector('.edit-diastolic').value;
+        const pulse = row.querySelector('.edit-pulse').value;
+
+        try {
+            const response = await fetch(`/api/records/${id}`, {
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ systolic, diastolic, pulse }),
+            });
+
+            if (!response.ok) {
+                throw new Error('기록을 수정하는 데 실패했습니다.');
+            }
+
+            fetchRecords();
+        } catch (error) {
+            console.error(error);
+            alert(error.message);
+        }
+      } else if (target.classList.contains('cancel-btn')) {
+        const record = recordsCache.find(r => r.id == id);
+        renderRow(row, record);
+      }
+    });
+
+    // 페이지 로드 시 기록 가져오기
+    fetchRecords();
+  </script>
+
+</body>
+</html>
